@@ -20,6 +20,7 @@ const INDEX_LINES = [
   { id: "Broken.Cdn", v: "1.0.0", n: "Broken Cdn" },
   { id: "Fallback.Raw", v: "2.0.0", n: "Fallback Raw" },
   { id: "Rootlevel.Nested", v: "26.05", n: "Root Level Nested", m: "nested" },
+  { id: "Mirror.Shapes", v: "1.0.0", n: "Mirror Shapes" },
 ];
 const INDEX_BODY = INDEX_LINES.map((e) => JSON.stringify(e)).join("\n");
 
@@ -188,6 +189,45 @@ ManifestType: installer
 ManifestVersion: 1.12.0
 `;
 
+// One installer URL per shape: two that must be mirrored (github.com, a
+// githubusercontent.com subdomain, and one carrying a query), and five that are
+// not normal GitHub URLs and must come back byte-for-byte unchanged. The old
+// suffix regex also matched `evilgithub.com`; the domain-boundary check must not.
+const MIRROR_SHAPES_INSTALLER = `
+PackageIdentifier: Mirror.Shapes
+PackageVersion: 1.0.0
+InstallerType: exe
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/owner/repo/releases/download/v1.0.0/app-x64.exe
+- Architecture: arm64
+  InstallerUrl: https://raw.githubusercontent.com/owner/repo/main/app.exe
+- Architecture: x86
+  InstallerUrl: https://evilgithub.com/owner/repo/releases/download/v1.0.0/app.exe
+- Architecture: arm
+  InstallerUrl: https://github.com.evil.com/owner/repo/releases/download/v1.0.0/app.exe
+- Architecture: neutral
+  InstallerUrl: http://github.com/owner/repo/releases/download/v1.0.0/app.exe
+- Architecture: x64
+  InstallerUrl: https://github.com:8443/owner/repo/releases/download/v1.0.0/app.exe
+- Architecture: x86
+  InstallerUrl: https://github.com/owner/repo/releases/download/v1.0.0/app.exe?download=1
+ManifestType: installer
+ManifestVersion: 1.12.0
+`;
+
+const MIRROR_SHAPES_LOCALE = `
+PackageIdentifier: Mirror.Shapes
+PackageVersion: 1.0.0
+PackageLocale: en-US
+Publisher: Mirror
+PackageName: Mirror Shapes
+License: MIT
+ShortDescription: Installer URL rewrite shapes
+ManifestType: defaultLocale
+ManifestVersion: 1.12.0
+`;
+
 const ROOTLEVEL_LOCALE = `
 PackageIdentifier: Rootlevel.Nested
 PackageVersion: "26.05"
@@ -263,6 +303,10 @@ ShortDescription: Served only by the second host
 ManifestType: defaultLocale
 ManifestVersion: 1.12.0
 `],
+  [`${B}/m/Mirror/Shapes/1.0.0/Mirror.Shapes.yaml`,
+    VERSION_MANIFEST("Mirror.Shapes", "1.0.0", "en-US")],
+  [`${B}/m/Mirror/Shapes/1.0.0/Mirror.Shapes.installer.yaml`, MIRROR_SHAPES_INSTALLER],
+  [`${B}/m/Mirror/Shapes/1.0.0/Mirror.Shapes.locale.en-US.yaml`, MIRROR_SHAPES_LOCALE],
 ]);
 
 const seen = [];
@@ -466,6 +510,56 @@ const manifest = async (id) => {
   }
   assert.equal(v.DefaultLocale.PackageName, "MediaInfo-CLI");
   console.log("✅ root installer fields inherited per type; gated fields left off types that reject them");
+}
+
+// ── 11. only normal GitHub URLs are mirrored; everything else stays as-is ─────
+{
+  const { status, json } = await manifest("Mirror.Shapes");
+  assert.equal(status, 200, `URL shapes returned ${status} ${JSON.stringify(json)}`);
+  const urls = data(json).Installers.map((i) => i.InstallerUrl);
+  const M = "https://gh-proxy.org";
+
+  // Normal shapes: a github.com release URL, a githubusercontent.com subdomain,
+  // and a URL whose query must survive the rewrite.
+  assert.equal(
+    urls[0],
+    `${M}/https://github.com/owner/repo/releases/download/v1.0.0/app-x64.exe`,
+    "a normal github.com URL was not mirrored"
+  );
+  assert.equal(
+    urls[1],
+    `${M}/https://raw.githubusercontent.com/owner/repo/main/app.exe`,
+    "a githubusercontent.com subdomain was not mirrored"
+  );
+  assert.equal(
+    urls[6],
+    `${M}/https://github.com/owner/repo/releases/download/v1.0.0/app.exe?download=1`,
+    "the installer URL query was not preserved"
+  );
+
+  // Lookalikes, non-https and non-default ports are not "normal GitHub links" and
+  // must be returned exactly as upstream wrote them.
+  assert.equal(
+    urls[2],
+    "https://evilgithub.com/owner/repo/releases/download/v1.0.0/app.exe",
+    "a non-GitHub host with a github.com suffix was rewritten"
+  );
+  assert.equal(
+    urls[3],
+    "https://github.com.evil.com/owner/repo/releases/download/v1.0.0/app.exe",
+    "a lookalike host (github.com.evil.com) was rewritten"
+  );
+  assert.equal(
+    urls[4],
+    "http://github.com/owner/repo/releases/download/v1.0.0/app.exe",
+    "a plain-http GitHub URL was rewritten"
+  );
+  assert.equal(
+    urls[5],
+    "https://github.com:8443/owner/repo/releases/download/v1.0.0/app.exe",
+    "a non-default-port GitHub URL was rewritten"
+  );
+  console.log("✅ only normal GitHub URLs mirrored; lookalikes/http/ports/query handled as specified");
 }
 
 assert.ok(!seen.some((u) => u.includes("api.github.com")), "a manifest path reached the GitHub API");

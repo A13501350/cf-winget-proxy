@@ -53,18 +53,33 @@ interface Env {
 
 // ─── HTTP helpers ────────────────────────────────────────────────────────────
 
-// Rewrite only GitHub-hosted installer URLs to go through a ghproxy-style
-// mirror. Non-GitHub installers keep their original URL (winget downloads them
-// directly). The mirror is expected to accept the path form:
+// Domains the mirror is allowed to take over. GitHub serves installers from
+// these two registrable domains and their subdomains (raw.githubusercontent.com,
+// objects.githubusercontent.com, codeload.github.com, …); every host below them
+// is GitHub-operated. The comparison is on domain boundaries, not a suffix
+// regex: `/github\.com$/` also matches "evilgithub.com", which would route a
+// vendor URL through the mirror.
+const MIRRORABLE_HOSTS = ["github.com", "githubusercontent.com"];
+
+function isMirrorableUrl(u: URL): boolean {
+  // Only the common shape is mirrored. A plain-http URL would be fetched by the
+  // mirror over http, and a non-default port is not a URL GitHub serves, so both
+  // are left exactly as upstream wrote them.
+  if (u.protocol !== "https:" || u.port !== "") return false;
+  const host = u.hostname.toLowerCase();
+  return MIRRORABLE_HOSTS.some((d) => host === d || host.endsWith(`.${d}`));
+}
+
+// Rewrite only normal GitHub-hosted installer URLs to go through a ghproxy-style
+// mirror. Everything else keeps its original URL (winget downloads it directly).
+// The mirror is expected to accept the path form:
 //   <MIRROR>/https://github.com/owner/repo/...
 // so the client fetches the installer from the mirror, NOT through this worker.
 function rewriteInstallerUrl(url: string, mirror: string): string {
   if (!url) return url;
   try {
     const u = new URL(url);
-    const isGitHub =
-      /github\.com$/.test(u.host) || /githubusercontent\.com$/.test(u.host);
-    if (isGitHub) {
+    if (isMirrorableUrl(u)) {
       return `${mirror.replace(/\/+$/, "")}/${u.protocol}//${u.host}${u.pathname}${u.search}`;
     }
   } catch { /* leave as-is */ }
