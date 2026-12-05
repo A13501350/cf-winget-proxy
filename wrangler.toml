@@ -26,3 +26,7 @@ INDEX_URL = "https://raw.githubusercontent.com/A13501350/cf-winget-proxy/main/in
 
 [cache]
 enabled = true
+
+[observability.logs]
+enabled = true
+invocation_logs = true
