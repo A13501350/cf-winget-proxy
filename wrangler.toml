@@ -4,6 +4,14 @@ name = "cf-winget-proxy"
 main = "src/index.ts"
 compatibility_date = "2026-09-29"
 
+# Keep the workers.dev endpoint alive alongside the custom domain.
+workers_dev = true
+
+# Custom domain on the user's zone (workers.dev is unreliable/blocked in CN).
+routes = [
+  { pattern = "winget.490527.xyz", custom_domain = true },
+]
+
 [vars]
 # Mirror used for GitHub-hosted installers. Must accept the path form:
 #   <MIRROR>/https://github.com/owner/repo/...
